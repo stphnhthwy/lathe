@@ -13,6 +13,13 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   asDict,
   asString,
   envRefs,
@@ -144,11 +151,9 @@ function HttpForm({ name, source, onSet, onRemove }: { name: string; source: Dic
       <FieldRow label="auth">
         {hasAuth ? (
           <div className="flex w-full items-center gap-2">
-            <Input
-              className="w-32 font-mono"
+            <AuthKindSelect
               value={asString(auth.kind)}
-              placeholder="bearer | oauth2"
-              onChange={(e) => onSet([...base, "auth", "kind"], e.target.value)}
+              onChange={(kind) => onSet([...base, "auth", "kind"], kind)}
             />
             <Input
               className="flex-1 font-mono"
@@ -211,6 +216,35 @@ function HttpForm({ name, source, onSet, onRemove }: { name: string; source: Dic
         skip={["type", "base_url", "auth", "headers"]}
       />
     </div>
+  )
+}
+
+/**
+ * `bearer` and `oauth2` are the only kinds the engine's auth builder honors;
+ * an unknown on-disk value stays selectable so opening the file loses nothing.
+ */
+function AuthKindSelect({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (kind: string) => void
+}) {
+  const kinds = ["bearer", "oauth2"]
+  const items = value !== "" && !kinds.includes(value) ? [...kinds, value] : kinds
+  return (
+    <Select value={value || null} onValueChange={(v: unknown) => typeof v === "string" && onChange(v)}>
+      <SelectTrigger className="w-32 font-mono" aria-label="auth kind">
+        <SelectValue placeholder="kind" />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((kind) => (
+          <SelectItem key={kind} value={kind} className="font-mono">
+            {kind}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

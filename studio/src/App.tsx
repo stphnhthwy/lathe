@@ -38,6 +38,7 @@ export default function App() {
   // indexes mean "at the state this edit saw", both here and on the server.
   const [edits, setEdits] = React.useState<ManifestEdit[]>([])
   const [envVars, setEnvVars] = React.useState<Record<string, boolean>>({})
+  const [envFile, setEnvFile] = React.useState<{ found: boolean; path: string } | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [saveError, setSaveError] = React.useState<string | null>(null)
 
@@ -47,8 +48,17 @@ export default function App() {
       .then(setState)
       .catch((err) => setFetchError(err instanceof Error ? err.message : String(err)))
     fetch("/api/env-status")
-      .then((res) => res.json() as Promise<{ vars: Record<string, boolean> }>)
-      .then((body) => setEnvVars(body.vars))
+      .then(
+        (res) =>
+          res.json() as Promise<{
+            vars: Record<string, boolean>
+            envFile?: { found: boolean; path: string }
+          }>,
+      )
+      .then((body) => {
+        setEnvVars(body.vars)
+        setEnvFile(body.envFile ?? null)
+      })
       .catch(() => {})
   }, [])
 
@@ -178,6 +188,16 @@ export default function App() {
           <div className="flex items-baseline gap-3">
             <h1 className="text-lg font-semibold">{name}</h1>
             {version && <Badge variant="secondary">v{version}</Badge>}
+            {envFile?.found && (
+              <Badge variant="outline" className="font-mono" title={envFile.path}>
+                .env loaded
+              </Badge>
+            )}
+            {envFile !== null && !envFile.found && Object.values(envVars).some((ok) => !ok) && (
+              <Badge variant="outline" title={`looked for ${envFile.path}`}>
+                no .env — export vars or add one beside capability.yaml
+              </Badge>
+            )}
           </div>
           <div className="ml-auto flex items-center gap-2">
             {dirty > 0 && (

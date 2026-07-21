@@ -298,6 +298,27 @@ describe("applyEdits — behavior-panel patterns", () => {
     expect(parseYaml(after).schema.session).toBeDefined();
   });
 
+  it("turns a plain field into a derived one via the remove+set pair", () => {
+    // setAt refuses to replace a scalar with a map, so type→derived transitions
+    // are emitted as an ordered pair — pinned here because the studio's type
+    // dropdown depends on it.
+    const text = "schema:\n  session:\n    load: int\n    rpe: int\n";
+    const after = edit(text, [
+      { op: "remove", path: ["schema", "session", "load"] },
+      { op: "set", path: ["schema", "session", "load", "derived"], value: "duration_min * rpe" },
+    ]);
+    expect(parseYaml(after).schema.session.load).toEqual({ derived: "duration_min * rpe" });
+  });
+
+  it("turns a derived field back into a plain type via the remove+set pair", () => {
+    const text = "schema:\n  session:\n    load:\n      derived: duration_min * rpe\n    rpe: int\n";
+    const after = edit(text, [
+      { op: "remove", path: ["schema", "session", "load"] },
+      { op: "set", path: ["schema", "session", "load"], value: "int" },
+    ]);
+    expect(parseYaml(after).schema.session).toEqual({ load: "int", rpe: "int" });
+  });
+
   it("creates behavior.computed_locked from scratch as nested block lines", () => {
     const text = "capability: t\nversion: 0.0.1\n";
     const after = edit(text, [

@@ -1,5 +1,5 @@
 import * as React from "react"
-import { Plus, X } from "lucide-react"
+import { CircleCheck, CircleX, Plus, X } from "lucide-react"
 
 import { DerivedBadge, LockedBadge } from "@/components/dial-badges"
 import { Badge } from "@/components/ui/badge"
@@ -15,6 +15,14 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   asArray,
   asDict,
   asString,
@@ -23,12 +31,22 @@ import {
   type EditPath,
   type ScalarValue,
 } from "@/lib/manifest"
+import {
+  SCALAR_TYPES,
+  classifyType,
+  formatEnum,
+  parseEnum,
+  parseWindow,
+  type TypeChoice,
+} from "@/lib/schema-types"
+import { useFormulaValidation, type ValidationState } from "@/lib/validate"
 
 /**
- * Behavior — the reproducible side of the dial, editable in Slice 4: the
- * schema (mapping target, not DDL), declared metrics, and the locked-compute
- * multi-select. Structural editing only — formula grammar and cross-refs are
- * validated by the engine, not the studio.
+ * Behavior — the reproducible side of the dial: the schema (mapping target,
+ * not DDL), declared metrics, and the locked-compute multi-select. Types are
+ * picked from the manifest grammar, enum values edit as chips, and formulas
+ * get live feedback from the engine's own parser via /api/validate-formula —
+ * always against the draft, so unsaved names count.
  */
 
 interface EditProps {
@@ -53,6 +71,12 @@ export function BehaviorPanel({
       .map(([field]) => field),
   )
   const candidates = [...new Set([...derivedFields, ...Object.keys(metrics), ...locked])]
+
+  // Name context for formula validation — from the DRAFT, so unsaved fields
+  // and metrics are already known names.
+  const schemaFields: Record<string, string[]> = Object.fromEntries(
+    Object.entries(schema).map(([entity, fields]) => [entity, Object.keys(asDict(fields))]),
+  )
 
   const toggleLocked = (name: string, checked: boolean) => {
     if (checked) {
@@ -112,7 +136,13 @@ export function BehaviorPanel({
         onAdd={(name) => onSet(["schema", name, "id"], "string")}
       />
 
-      <MetricsCard metrics={metrics} locked={locked} onSet={onSet} onRemove={onRemove} />
+      <MetricsCard
+        metrics={metrics}
+        locked={locked}
+        schemaFields={schemaFields}
+        onSet={onSet}
+        onRemove={onRemove}
+      />
     </div>
   )
 }
@@ -155,8 +185,10 @@ function EntityCard({
             field={field}
             value={fields[field]}
             isLocked={locked.includes(field)}
+            fields={names}
             onSet={onSet}
-            onRemove={() =>
+            onRemove={onRemove}
+            onRemoveField={() =>
               // A block map with no entries would leave a dangling key — take
               // the whole entity when its last field goes.
               names.length === 1 ? onRemove(base) : onRemove([...base, field])
@@ -174,65 +206,221 @@ function EntityCard({
 }
 
 /**
- * One schema field row. Three structural shapes, each with its dedicated
- * input: a `derived:` expression, an `enum[...]` value list, or a plain type
- * string — all validated structurally only.
+ * One schema field row: a type select over the manifest grammar, then the
+ * dedicated editor for the chosen shape — enum chips, a derived expression
+ * with live engine validation, or a free input for grammar the select does
+ * not know (`custom`, so nothing on disk is unrepresentable).
+ *
+ * Shape transitions (scalar ↔ `{ derived }`) are emitted as an ordered
+ * remove + set pair — the YAML splicer refuses to overwrite a scalar with a
+ * map in place (pinned in yaml-edit.test.ts).
  */
 function FieldEditor({
   field,
   value,
   isLocked,
+  fields,
   path,
   onSet,
   onRemove,
+  onRemoveField,
 }: {
   field: string
   value: unknown
   isLocked: boolean
+  /** All field names of this entity — the derived formula's name context. */
+  fields: string[]
   path: EditPath
   onSet: EditProps["onSet"]
-  onRemove: () => void
+  onRemove: EditProps["onRemove"]
+  onRemoveField: () => void
 }) {
   const t = fieldType(value)
-  const isEnum = t.derived === undefined && /^enum\[.*\]$/.test(t.type)
+  const shape = classifyType(value)
+  // "custom" chosen from the dropdown sticks while the value still parses as
+  // something else, so the free input doesn't snap back mid-edit.
+  const [freeEdit, setFreeEdit] = React.useState(false)
+  const choice: TypeChoice = freeEdit ? "custom" : shape
+
+  const changeType = (next: TypeChoice) => {
+    setFreeEdit(next === "custom")
+    if (next === choice || next === "custom") return
+    const wasMap = shape === "derived" || (typeof value === "object" && value !== null)
+    if (next === "derived") {
+      if (wasMap) onSet([...path, "derived"], "")
+      else {
+        onRemove(path)
+        onSet([...path, "derived"], "")
+      }
+      return
+    }
+    const scalar = next === "enum" ? "enum[]" : next
+    if (wasMap) {
+      onRemove(path)
+      onSet(path, scalar)
+    } else {
+      onSet(path, scalar)
+    }
+  }
 
   return (
     <div className="flex items-center gap-2">
       <span className="w-32 truncate font-mono text-sm">{field}</span>
-      {t.derived !== undefined ? (
-        <>
-          <DerivedBadge />
-          <Input
-            className="flex-1 font-mono"
-            value={t.derived}
-            placeholder="duration_min * rpe"
-            onChange={(e) => onSet([...path, "derived"], e.target.value)}
-          />
-        </>
-      ) : isEnum ? (
-        <>
-          <Badge variant="secondary">enum</Badge>
-          <Input
-            className="flex-1 font-mono"
-            value={t.type.slice("enum[".length, -1)}
-            placeholder="a, b, c"
-            onChange={(e) => onSet(path, `enum[${e.target.value}]`)}
-          />
-        </>
-      ) : (
+      <TypeSelect value={choice} onChange={changeType} />
+      {choice === "derived" && t.derived !== undefined && (
+        <DerivedExpressionInput
+          value={t.derived}
+          fields={fields.filter((f) => f !== field)}
+          onChange={(expr) => onSet([...path, "derived"], expr)}
+        />
+      )}
+      {choice === "enum" && (
+        <EnumChips
+          values={parseEnum(t.type)}
+          onChange={(values) => onSet(path, formatEnum(values))}
+        />
+      )}
+      {choice === "custom" && (
         <Input
           className="flex-1 font-mono"
-          value={t.type}
+          value={typeof value === "string" ? value : t.type}
           placeholder="string | int | datetime | enum[a, b]"
           onChange={(e) => onSet(path, e.target.value)}
         />
       )}
       {isLocked && <LockedBadge />}
-      <Button variant="ghost" size="icon-sm" aria-label={`remove field ${field}`} onClick={onRemove}>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`remove field ${field}`}
+        onClick={onRemoveField}
+      >
         <X />
       </Button>
     </div>
   )
+}
+
+function TypeSelect({
+  value,
+  onChange,
+}: {
+  value: TypeChoice
+  onChange: (next: TypeChoice) => void
+}) {
+  return (
+    <Select value={value} onValueChange={(v: unknown) => typeof v === "string" && onChange(v as TypeChoice)}>
+      <SelectTrigger className="w-28 shrink-0 font-mono" size="sm" aria-label="field type">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {SCALAR_TYPES.map((t) => (
+          <SelectItem key={t} value={t} className="font-mono">
+            {t}
+          </SelectItem>
+        ))}
+        <SelectSeparator />
+        <SelectItem value="enum" className="font-mono">
+          enum
+        </SelectItem>
+        <SelectItem value="derived" className="font-mono">
+          derived
+        </SelectItem>
+        <SelectItem value="custom" className="font-mono">
+          custom…
+        </SelectItem>
+      </SelectContent>
+    </Select>
+  )
+}
+
+function DerivedExpressionInput({
+  value,
+  fields,
+  onChange,
+}: {
+  value: string
+  fields: string[]
+  onChange: (expr: string) => void
+}) {
+  const check = useFormulaValidation({ kind: "derived", formula: value, fields })
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      <DerivedBadge />
+      <Input
+        className="flex-1 font-mono"
+        value={value}
+        placeholder="duration_min * rpe"
+        aria-invalid={check.status === "invalid" || undefined}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <ValidationBadge state={check} />
+    </div>
+  )
+}
+
+/** enum values as add/remove chips; every change is ONE set of the whole string. */
+function EnumChips({
+  values,
+  onChange,
+}: {
+  values: string[]
+  onChange: (values: string[]) => void
+}) {
+  const [draft, setDraft] = React.useState("")
+  const valid = draft.trim() !== "" && !values.includes(draft.trim())
+
+  const add = () => {
+    if (!valid) return
+    onChange([...values, draft.trim()])
+    setDraft("")
+  }
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+      {values.map((v) => (
+        <Badge key={v} variant="secondary" className="gap-1 font-mono">
+          {v}
+          <button
+            type="button"
+            aria-label={`remove ${v}`}
+            className="hover:text-destructive -mr-0.5 inline-flex"
+            onClick={() => onChange(values.filter((x) => x !== v))}
+          >
+            <X className="size-3" />
+          </button>
+        </Badge>
+      ))}
+      <Input
+        className="h-7 w-28 font-mono"
+        value={draft}
+        placeholder="add value"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && add()}
+      />
+      <Button variant="outline" size="icon-sm" aria-label="add enum value" disabled={!valid} onClick={add}>
+        <Plus />
+      </Button>
+    </div>
+  )
+}
+
+function ValidationBadge({ state }: { state: ValidationState }) {
+  if (state.status === "ok") {
+    return (
+      <Badge variant="outline" aria-label="formula valid">
+        <CircleCheck />
+      </Badge>
+    )
+  }
+  if (state.status === "invalid") {
+    return (
+      <Badge variant="destructive" title={state.error} aria-label="formula invalid">
+        <CircleX />
+      </Badge>
+    )
+  }
+  return null
 }
 
 function AddFieldRow({
@@ -243,14 +431,14 @@ function AddFieldRow({
   onAdd: (field: string, type: string) => void
 }) {
   const [field, setField] = React.useState("")
-  const [type, setType] = React.useState("")
-  const valid = field.trim() !== "" && type.trim() !== "" && !existing.includes(field.trim())
+  const [type, setType] = React.useState("string")
+  const valid = field.trim() !== "" && !existing.includes(field.trim())
 
   const add = () => {
     if (!valid) return
-    onAdd(field.trim(), type.trim())
+    onAdd(field.trim(), type)
     setField("")
-    setType("")
+    setType("string")
   }
 
   return (
@@ -262,13 +450,22 @@ function AddFieldRow({
         onChange={(e) => setField(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && add()}
       />
-      <Input
-        className="flex-1 font-mono"
-        value={type}
-        placeholder="string | int | datetime | enum[a, b]"
-        onChange={(e) => setType(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && add()}
-      />
+      <Select value={type} onValueChange={(v: unknown) => typeof v === "string" && setType(v)}>
+        <SelectTrigger className="w-28 font-mono" size="sm" aria-label="new field type">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {SCALAR_TYPES.map((t) => (
+            <SelectItem key={t} value={t} className="font-mono">
+              {t}
+            </SelectItem>
+          ))}
+          <SelectSeparator />
+          <SelectItem value="enum[]" className="font-mono">
+            enum
+          </SelectItem>
+        </SelectContent>
+      </Select>
       <Button variant="outline" size="icon-sm" aria-label="add field" disabled={!valid} onClick={add}>
         <Plus />
       </Button>
@@ -314,9 +511,10 @@ function AddEntityRow({
 function MetricsCard({
   metrics,
   locked,
+  schemaFields,
   onSet,
   onRemove,
-}: { metrics: Dict; locked: string[] } & EditProps) {
+}: { metrics: Dict; locked: string[]; schemaFields: Record<string, string[]> } & EditProps) {
   const names = Object.keys(metrics)
 
   return (
@@ -325,53 +523,101 @@ function MetricsCard({
         <CardTitle>Metrics</CardTitle>
         <CardDescription>
           Declared formulas over the schema — windows and ratios the formula engine computes.
-          Formula text is validated by the engine, not here.
+          Checked live against the engine's own formula grammar.
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        {names.map((name) => {
-          const def = asDict(metrics[name])
-          return (
-            <div key={name} className="flex items-center gap-2">
-              <span className="flex w-40 items-center gap-2 truncate font-mono text-sm">
-                {name}
-                {locked.includes(name) && <LockedBadge />}
-              </span>
-              <Input
-                className="w-24 font-mono"
-                value={asString(def.window)}
-                placeholder="14d"
-                onChange={(e) =>
-                  e.target.value === ""
-                    ? onRemove(["metrics", name, "window"])
-                    : onSet(["metrics", name, "window"], e.target.value)
-                }
-              />
-              <Input
-                className="flex-1 font-mono"
-                value={asString(def.formula)}
-                placeholder="sum(session.load)"
-                onChange={(e) => onSet(["metrics", name, "formula"], e.target.value)}
-              />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`remove metric ${name}`}
-                onClick={() =>
-                  names.length === 1 ? onRemove(["metrics"]) : onRemove(["metrics", name])
-                }
-              >
-                <X />
-              </Button>
-            </div>
-          )
-        })}
+      <CardContent className="flex flex-col gap-3">
+        {names.map((name) => (
+          <MetricRow
+            key={name}
+            name={name}
+            def={asDict(metrics[name])}
+            isLocked={locked.includes(name)}
+            metricNames={names}
+            schemaFields={schemaFields}
+            onSet={onSet}
+            onRemove={onRemove}
+            onRemoveMetric={() =>
+              names.length === 1 ? onRemove(["metrics"]) : onRemove(["metrics", name])
+            }
+          />
+        ))}
         <AddMetricRow
           existing={names}
           onAdd={(name, formula) => onSet(["metrics", name, "formula"], formula)}
         />
       </CardContent>
     </Card>
+  )
+}
+
+function MetricRow({
+  name,
+  def,
+  isLocked,
+  metricNames,
+  schemaFields,
+  onSet,
+  onRemove,
+  onRemoveMetric,
+}: {
+  name: string
+  def: Dict
+  isLocked: boolean
+  metricNames: string[]
+  schemaFields: Record<string, string[]>
+  onRemoveMetric: () => void
+} & EditProps) {
+  const window = asString(def.window)
+  const formula = asString(def.formula)
+  const check = useFormulaValidation({
+    kind: "metric",
+    formula,
+    window: window === "" ? undefined : window,
+    metrics: metricNames,
+    schema: schemaFields,
+  })
+  const windowDays = parseWindow(window)
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <span className="flex w-40 items-center gap-2 truncate font-mono text-sm">
+          {name}
+          {isLocked && <LockedBadge />}
+        </span>
+        <div className="flex items-center gap-1">
+          <Input
+            className="w-16 font-mono"
+            type="number"
+            min={1}
+            value={windowDays ?? (window === "" ? "" : window)}
+            placeholder="14"
+            aria-label={`${name} window days`}
+            onChange={(e) =>
+              e.target.value === ""
+                ? onRemove(["metrics", name, "window"])
+                : onSet(["metrics", name, "window"], `${e.target.value}d`)
+            }
+          />
+          <span className="text-muted-foreground font-mono text-sm">d</span>
+        </div>
+        <Input
+          className="flex-1 font-mono"
+          value={formula}
+          placeholder="sum(session.load)"
+          aria-invalid={check.status === "invalid" || undefined}
+          onChange={(e) => onSet(["metrics", name, "formula"], e.target.value)}
+        />
+        <ValidationBadge state={check} />
+        <Button variant="ghost" size="icon-sm" aria-label={`remove metric ${name}`} onClick={onRemoveMetric}>
+          <X />
+        </Button>
+      </div>
+      {check.status === "invalid" && check.error && (
+        <p className="text-destructive pl-40 font-mono text-xs break-all">{check.error}</p>
+      )}
+    </div>
   )
 }
 
