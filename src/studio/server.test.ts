@@ -28,6 +28,17 @@ function tempCapability(yamlText: string): string {
   return dir;
 }
 
+/**
+ * A scratch copy of the training-coach manifest — for writes (never touch the
+ * example) and for env behavior (a dev's real `.env` in the example dir must
+ * not bleed into tests).
+ */
+function exampleCopy(): string {
+  const dir = mkdtempSync(join(tmpdir(), "lathe-studio-put-"));
+  copyFileSync(join(exampleDir, "capability.yaml"), join(dir, "capability.yaml"));
+  return dir;
+}
+
 describe("GET /api/manifest", () => {
   it("returns the parsed manifest, empty issues, and an mtime for a valid capability", async () => {
     const h = await studio({ dir: exampleDir });
@@ -109,13 +120,6 @@ describe("GET /api/manifest", () => {
 });
 
 describe("PUT /api/manifest", () => {
-  /** A scratch copy of the training-coach manifest, so writes never touch the example. */
-  function exampleCopy(): string {
-    const dir = mkdtempSync(join(tmpdir(), "lathe-studio-put-"));
-    copyFileSync(join(exampleDir, "capability.yaml"), join(dir, "capability.yaml"));
-    return dir;
-  }
-
   async function loadedMtime(h: StudioHandle): Promise<number> {
     const body = (await (await fetch(`${h.url}/api/manifest`)).json()) as { mtimeMs: number };
     return body.mtimeMs;
@@ -204,7 +208,7 @@ describe("PUT /api/manifest", () => {
 describe("GET /api/env-status", () => {
   it("reports every referenced ${VAR} as resolved or missing, never values", async () => {
     const h = await studio({
-      dir: exampleDir,
+      dir: exampleCopy(), // not exampleDir — a dev's real .env there must not bleed in
       env: { STRAVA_TOKEN: "secret-token" },
     });
     const res = await fetch(`${h.url}/api/env-status`);
@@ -219,11 +223,12 @@ describe("GET /api/env-status", () => {
   });
 
   it("reports the .env file as absent when the directory has none", async () => {
-    const h = await studio({ dir: exampleDir, env: {} });
+    const dir = exampleCopy();
+    const h = await studio({ dir, env: {} });
     const body = (await (await fetch(`${h.url}/api/env-status`)).json()) as {
       envFile: { found: boolean; path: string };
     };
-    expect(body.envFile).toEqual({ found: false, path: join(exampleDir, ".env") });
+    expect(body.envFile).toEqual({ found: false, path: join(dir, ".env") });
   });
 
   it("resolves vars from a .env beside capability.yaml and reports the file, never its values", async () => {
