@@ -2,7 +2,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { envStatus, parseWriteBody, readManifestState, sourceCheck, writeManifest } from "./api.js";
+import {
+  envStatus,
+  parseWriteBody,
+  readManifestState,
+  sourceCheck,
+  validateFormulaBody,
+  writeManifest,
+} from "./api.js";
 import { mergeEnv, readEnvFile, type EnvFile } from "../server/env-file.js";
 
 /**
@@ -124,6 +131,20 @@ async function handleApi(
       ...envStatus(manifestPath, options.env),
       envFile: { found: envFile.found, path: envFile.path },
     });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/validate-formula") {
+    const body = await readJsonBody(req, res);
+    if (body === null) return;
+    const result = validateFormulaBody(body);
+    if (result === null) {
+      sendJson(res, 400, {
+        error: 'body must be { kind: "metric" | "derived", formula, window?, metrics?, schema?, fields? }',
+      });
+      return;
+    }
+    sendJson(res, 200, result);
     return;
   }
 

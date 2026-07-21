@@ -244,6 +244,71 @@ describe("GET /api/env-status", () => {
   });
 });
 
+describe("POST /api/validate-formula", () => {
+  function validate(h: StudioHandle, body: unknown): Promise<Response> {
+    return fetch(`${h.url}/api/validate-formula`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("accepts a metric formula against the client-sent draft context", async () => {
+    const h = await studio({ dir: exampleDir });
+    const res = await validate(h, {
+      kind: "metric",
+      formula: "rolling_load(7d) / rolling_load(28d)",
+      metrics: ["rolling_load"],
+      schema: { session: ["logged_at", "load"] },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("returns the engine's error for an unknown name as a result, not a 500", async () => {
+    const h = await studio({ dir: exampleDir });
+    const res = await validate(h, {
+      kind: "metric",
+      formula: "sum(session.weight)",
+      metrics: [],
+      schema: { session: ["logged_at", "load"] },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; error?: string };
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain("session.weight");
+  });
+
+  it("validates the window alongside the formula", async () => {
+    const h = await studio({ dir: exampleDir });
+    const res = await validate(h, {
+      kind: "metric",
+      formula: "sum(session.load)",
+      window: "14w",
+      schema: { session: ["load"] },
+    });
+    const body = (await res.json()) as { ok: boolean; error?: string };
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain("14w");
+  });
+
+  it("validates derived formulas against entity fields", async () => {
+    const h = await studio({ dir: exampleDir });
+    const res = await validate(h, {
+      kind: "derived",
+      formula: "duration_min * rpe",
+      fields: ["duration_min", "rpe"],
+    });
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  it("rejects a malformed body with 400", async () => {
+    const h = await studio({ dir: exampleDir });
+    const res = await validate(h, { kind: "average", formula: "x" });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe("POST /api/source-check", () => {
   const env = {
     STRAVA_TOKEN: "tok-123",

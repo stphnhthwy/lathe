@@ -4,6 +4,12 @@ import { parse as parseYaml } from "yaml";
 import { manifestSchema } from "../manifest/schema.js";
 import type { ManifestIssue } from "../manifest/load.js";
 import { ENV_REF, request, type HttpSource } from "../server/http.js";
+import {
+  parseWindowDays,
+  validateDerivedFormula,
+  validateMetricFormula,
+  type FormulaCheck,
+} from "../server/formula.js";
 import { applyEdits, type ManifestEdit } from "./yaml-edit.js";
 
 /**
@@ -172,6 +178,64 @@ export function envStatus(
   };
   walk(state.manifest);
   return { vars };
+}
+
+// ── POST /api/validate-formula ───────────────────────────────────────────────
+
+/**
+ * Validate a formula against the CLIENT'S draft name context (metrics, schema
+ * fields), not the saved file — the editor must flag errors against unsaved
+ * edits. Returns null for a malformed body (route answers 400); otherwise the
+ * engine's own grammar/name check result.
+ */
+export function validateFormulaBody(body: unknown): FormulaCheck | null {
+  if (body === null || typeof body !== "object") return null;
+  const { kind, formula, window, metrics, schema, fields } = body as {
+    kind?: unknown;
+    formula?: unknown;
+    window?: unknown;
+    metrics?: unknown;
+    schema?: unknown;
+    fields?: unknown;
+  };
+  if (typeof formula !== "string") return null;
+
+  const isStringArray = (v: unknown): v is string[] =>
+    Array.isArray(v) && v.every((s) => typeof s === "string");
+
+  if (kind === "derived") {
+    if (fields !== undefined && !isStringArray(fields)) return null;
+    return validateDerivedFormula(formula, fields ?? []);
+  }
+
+  if (kind === "metric") {
+    if (metrics !== undefined && !isStringArray(metrics)) return null;
+    if (window !== undefined && typeof window !== "string") return null;
+    if (
+      schema !== undefined &&
+      !(
+        schema !== null &&
+        typeof schema === "object" &&
+        !Array.isArray(schema) &&
+        Object.values(schema).every(isStringArray)
+      )
+    ) {
+      return null;
+    }
+    if (window !== undefined) {
+      try {
+        parseWindowDays(window);
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    return validateMetricFormula(formula, {
+      metrics: metrics ?? [],
+      schema: (schema as Record<string, string[]>) ?? {},
+    });
+  }
+
+  return null;
 }
 
 // ── POST /api/source-check ───────────────────────────────────────────────────

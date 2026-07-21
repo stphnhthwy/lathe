@@ -4,6 +4,8 @@ import {
   entitiesForMetrics,
   evaluateMetric,
   parseWindowDays,
+  validateDerivedFormula,
+  validateMetricFormula,
   type MetricEngine,
 } from "./formula.js";
 
@@ -77,5 +79,80 @@ describe("evaluateMetric", () => {
 describe("entitiesForMetrics", () => {
   it("collects entities transitively through metric references", () => {
     expect([...entitiesForMetrics(["acwr"], metrics, schema)]).toEqual(["session"]);
+  });
+});
+
+describe("validateDerivedFormula", () => {
+  const fields = ["duration_min", "rpe", "logged_at"];
+
+  it("accepts the training-coach derived formula", () => {
+    expect(validateDerivedFormula("duration_min * rpe", fields)).toEqual({ ok: true });
+  });
+
+  it("accepts literals, parentheses, and unary minus", () => {
+    expect(validateDerivedFormula("(duration_min + 10) * -2", fields)).toEqual({ ok: true });
+  });
+
+  it("rejects an unknown field by name", () => {
+    const result = validateDerivedFormula("duration_min * rpee", fields);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("rpee");
+  });
+
+  it("rejects function calls", () => {
+    expect(validateDerivedFormula("sum(session.load)", fields).ok).toBe(false);
+  });
+
+  it("rejects unbalanced parentheses", () => {
+    expect(validateDerivedFormula("(duration_min * rpe", fields).ok).toBe(false);
+  });
+
+  it("rejects an empty formula", () => {
+    expect(validateDerivedFormula("", fields).ok).toBe(false);
+  });
+});
+
+describe("validateMetricFormula", () => {
+  const ctx = {
+    metrics: ["rolling_load", "acwr"],
+    schema: { session: ["logged_at", "duration_min", "rpe", "load"] },
+  };
+
+  it("accepts an aggregate over a known entity.field", () => {
+    expect(validateMetricFormula("sum(session.load)", ctx)).toEqual({ ok: true });
+  });
+
+  it("accepts a ratio of windowed metric calls", () => {
+    expect(validateMetricFormula("rolling_load(7d) / rolling_load(28d)", ctx)).toEqual({ ok: true });
+  });
+
+  it("accepts a bare metric reference", () => {
+    expect(validateMetricFormula("rolling_load * 2", ctx)).toEqual({ ok: true });
+  });
+
+  it("rejects an unknown identifier", () => {
+    const result = validateMetricFormula("sesion_load", ctx);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("sesion_load");
+  });
+
+  it("rejects an aggregate over an unknown field", () => {
+    expect(validateMetricFormula("sum(session.weight)", ctx).ok).toBe(false);
+  });
+
+  it("rejects an aggregate arg that is not entity.field", () => {
+    expect(validateMetricFormula("sum(load)", ctx).ok).toBe(false);
+  });
+
+  it("rejects an unknown function name", () => {
+    expect(validateMetricFormula("median(session.load)", ctx).ok).toBe(false);
+  });
+
+  it("rejects a metric call with a bad window", () => {
+    expect(validateMetricFormula("rolling_load(7w)", ctx).ok).toBe(false);
+  });
+
+  it("rejects trailing tokens", () => {
+    expect(validateMetricFormula("rolling_load 2", ctx).ok).toBe(false);
   });
 });
