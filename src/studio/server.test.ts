@@ -439,10 +439,32 @@ describe("POST /api/source-check", () => {
     const h = await studio({ dir: exampleDir, env, fetchImpl });
     const res = await check(h, { source: "strava", path: "/athlete" });
     expect(res.status).toBe(200);
-    expect((await res.json()) as object).toEqual({ ok: true, status: 200 });
+    expect((await res.json()) as object).toEqual({
+      ok: true,
+      status: 200,
+      preview: { kind: "empty" },
+    });
     expect(calls).toEqual([
       { url: "https://www.strava.com/api/v3/athlete", auth: "Bearer tok-123" },
     ]);
+  });
+
+  it("returns a bounded rows preview of the response body", async () => {
+    const rows = [
+      { id: 1, sport: "run", load: 420 },
+      { id: 2, sport: "ride", load: 180 },
+    ];
+    const fetchImpl = (async () => new Response(JSON.stringify(rows), { status: 200 })) as typeof fetch;
+    const h = await studio({ dir: exampleDir, env, fetchImpl });
+    const body = (await (await check(h, { source: "store", path: "/session" })).json()) as {
+      ok: boolean;
+      preview: { kind: string; columns: string[]; rows: string[][]; total: number };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.preview.kind).toBe("rows");
+    expect(body.preview.columns).toEqual(["id", "sport", "load"]);
+    expect(body.preview.rows).toHaveLength(2);
+    expect(body.preview.total).toBe(2);
   });
 
   it("reports a non-2xx response as ok: false with the status", async () => {

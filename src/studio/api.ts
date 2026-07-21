@@ -11,6 +11,7 @@ import {
   type FormulaCheck,
 } from "../server/formula.js";
 import { applyEdits, type ManifestEdit } from "./yaml-edit.js";
+import { toPreview, type PreviewData } from "./preview.js";
 
 /**
  * The studio's read model for one capability manifest.
@@ -254,6 +255,8 @@ export interface SourceCheckResult {
   ok: boolean;
   status?: number;
   error?: string;
+  /** A bounded preview of the response body — what the source returned. */
+  preview?: PreviewData;
 }
 
 /**
@@ -292,14 +295,14 @@ export async function sourceCheck(opts: SourceCheckOptions): Promise<SourceCheck
   };
 
   try {
-    await request({
+    const body = await request({
       source: declared as HttpSource,
       method: "GET",
       path: opts.path ?? "/",
       env: opts.env,
       fetchImpl: capture,
     });
-    return { ok: true, status };
+    return { ok: true, status, preview: toPreview(body) };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { ok: false, status, error: message };

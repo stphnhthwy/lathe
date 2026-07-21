@@ -20,6 +20,15 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  asArray,
   asDict,
   asString,
   envRefs,
@@ -63,6 +72,11 @@ export function SourcesPanel({
     )
   }
 
+  // A path to prefill the connection check with, per source — the first
+  // atomic read/write that targets it, so "Check connection" hits something
+  // real (e.g. store → /session) instead of the bare root.
+  const suggestedPaths = suggestedCheckPaths(manifest)
+
   return (
     <div className="flex flex-col gap-4">
       {names.map((name) => (
@@ -71,6 +85,7 @@ export function SourcesPanel({
           name={name}
           source={asDict(sources[name])}
           env={env}
+          suggestedPath={suggestedPaths[name]}
           onSet={onSet}
           onRemove={onRemove}
         />
@@ -79,13 +94,33 @@ export function SourcesPanel({
   )
 }
 
+/** source name → a call path declared against it, for prefilling the check. */
+function suggestedCheckPaths(manifest: Dict): Record<string, string> {
+  const paths: Record<string, string> = {}
+  for (const tool of asArray(manifest.tools).map(asDict)) {
+    for (const spec of [tool.reads, tool.writes]) {
+      const call = asDict(spec)
+      if (typeof call.source === "string" && typeof call.path === "string" && !paths[call.source]) {
+        paths[call.source] = call.path
+      }
+    }
+  }
+  return paths
+}
+
 function SourceCard({
   name,
   source,
   env,
+  suggestedPath,
   onSet,
   onRemove,
-}: { name: string; source: Dict; env: Record<string, boolean> } & EditProps) {
+}: {
+  name: string
+  source: Dict
+  env: Record<string, boolean>
+  suggestedPath?: string
+} & EditProps) {
   const type = asString(source.type)
   const base: EditPath = ["sources", name]
   const refs = envRefs(source)
@@ -123,7 +158,7 @@ function SourceCard({
         ) : (
           <GenericForm base={base} source={source} onSet={onSet} />
         )}
-        {type === "http" && <SourceCheck name={name} />}
+        {type === "http" && <SourceCheck name={name} suggestedPath={suggestedPath} />}
       </CardContent>
     </Card>
   )
@@ -358,14 +393,22 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
 
 // ── connection check ─────────────────────────────────────────────────────────
 
+type PreviewData =
+  | { kind: "rows"; columns: string[]; rows: string[][]; total: number; truncated: boolean }
+  | { kind: "object"; entries: [string, string][]; truncated: boolean }
+  | { kind: "scalar"; text: string }
+  | { kind: "empty" }
+
 interface CheckResult {
   ok: boolean
   status?: number
   error?: string
+  preview?: PreviewData
 }
 
-function SourceCheck({ name }: { name: string }) {
+function SourceCheck({ name, suggestedPath }: { name: string; suggestedPath?: string }) {
   const [state, setState] = React.useState<"idle" | "pending" | CheckResult>("idle")
+  const [path, setPath] = React.useState(suggestedPath ?? "")
 
   const run = async () => {
     setState("pending")
@@ -373,7 +416,7 @@ function SourceCheck({ name }: { name: string }) {
       const res = await fetch("/api/source-check", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: name }),
+        body: JSON.stringify({ source: name, path: path.trim() || undefined }),
       })
       setState((await res.json()) as CheckResult)
     } catch (err) {
@@ -383,7 +426,15 @@ function SourceCheck({ name }: { name: string }) {
 
   return (
     <div className="flex flex-col gap-2 border-t pt-3">
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2">
+        <Input
+          className="w-56 font-mono"
+          value={path}
+          placeholder="/ (try /athlete, /session)"
+          aria-label={`path to GET on ${name}`}
+          onChange={(e) => setPath(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && run()}
+        />
         <Button variant="outline" size="sm" disabled={state === "pending"} onClick={run}>
           <Plug />
           {state === "pending" ? "Checking…" : "Check connection"}
@@ -404,10 +455,82 @@ function SourceCheck({ name }: { name: string }) {
       {typeof state === "object" && !state.ok && state.error && (
         <p className="text-destructive font-mono text-xs break-all">{state.error}</p>
       )}
+      {typeof state === "object" && state.ok && state.preview && (
+        <ResponsePreview preview={state.preview} />
+      )}
       <p className="text-muted-foreground text-xs">
         Sends one read-only GET through the same http adapter the engine uses. Checks the saved
         file — save pending edits first.
       </p>
     </div>
   )
+}
+
+/** The response body, shaped small: a rows table, key/value pairs, or raw text. */
+function ResponsePreview({ preview }: { preview: PreviewData }) {
+  if (preview.kind === "empty") {
+    return <p className="text-muted-foreground font-mono text-xs">(empty response)</p>
+  }
+
+  if (preview.kind === "scalar") {
+    return (
+      <pre className="bg-muted/50 overflow-x-auto rounded-md p-2 font-mono text-xs">
+        {preview.text}
+      </pre>
+    )
+  }
+
+  if (preview.kind === "object") {
+    return (
+      <div className="overflow-x-auto rounded-md border">
+        <Table>
+          <TableBody>
+            {preview.entries.map(([key, value]) => (
+              <TableRow key={key}>
+                <TableCell className="text-muted-foreground w-40 font-mono">{key}</TableCell>
+                <TableCell className="font-mono break-all">{value}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {preview.truncated && <PreviewNote>fields truncated</PreviewNote>}
+      </div>
+    )
+  }
+
+  return (
+    <div className="overflow-x-auto rounded-md border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {preview.columns.map((col) => (
+              <TableHead key={col} className="font-mono whitespace-nowrap">
+                {col}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {preview.rows.map((row, i) => (
+            <TableRow key={i}>
+              {row.map((value, j) => (
+                <TableCell key={j} className="font-mono whitespace-nowrap">
+                  {value}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <PreviewNote>
+        {preview.truncated
+          ? `showing first ${preview.rows.length} of ${preview.total} rows`
+          : `${preview.total} row${preview.total === 1 ? "" : "s"}`}
+      </PreviewNote>
+    </div>
+  )
+}
+
+function PreviewNote({ children }: { children: React.ReactNode }) {
+  return <p className="text-muted-foreground border-t px-2 py-1 text-xs">{children}</p>
 }

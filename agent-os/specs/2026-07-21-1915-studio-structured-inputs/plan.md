@@ -121,3 +121,27 @@ All controls emit existing `onSet`/`onRemove` edit ops — nothing new in the sa
 ## Commits
 
 One `feat: studio slice N — …` commit per slice, plus `docs:` for the spec folder (Task 1), per global/commits.
+
+---
+
+## Slice 7 (follow-up) — response preview on the connection check
+
+Added after the six slices at the user's explicit request ("show a small table in the
+connections tab showing what the response was"). This **reverses** the "no live row data /
+read preview" scope decision above — a conscious, user-owned choice.
+
+- `src/studio/preview.ts` (`toPreview`, pure, tested) shapes a response body into a bounded
+  preview: array-of-objects → rows table (≤10 rows, unioned columns, cells capped), single
+  object → key/value entries, array-of-scalars → one-column table, else scalar/empty.
+- `sourceCheck` now captures the body it already fetched and returns `preview?: PreviewData`.
+  Still GET-only, still reads the saved file. **The invariant held:** the preview derives only
+  from the parsed body — resolved env values, tokens, and request headers never pass through
+  it (`request()` returns the body, not headers). Bounded so a large response can't flood the
+  browser. It is the user's own data on a loopback tool, shown at their request.
+- Sources panel: a path input on each check (prefilled from the first atomic read/write
+  declared against that source — e.g. `store` → `/session`), so the check can hit something
+  real instead of the bare root; the response renders via `ResponsePreview` (vendored Table).
+- This is also how you meaningfully check Strava: set `STRAVA_TOKEN` in `.env`, type
+  `/athlete` as the path (the `/api/v3` root returns 404 even when authed).
+- Verified live against the local Supabase: `store` + `/session` → reachable · 200 with real
+  session rows in the table.
