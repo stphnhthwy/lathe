@@ -217,6 +217,31 @@ describe("GET /api/env-status", () => {
     });
     expect(JSON.stringify(body)).not.toContain("secret-token");
   });
+
+  it("reports the .env file as absent when the directory has none", async () => {
+    const h = await studio({ dir: exampleDir, env: {} });
+    const body = (await (await fetch(`${h.url}/api/env-status`)).json()) as {
+      envFile: { found: boolean; path: string };
+    };
+    expect(body.envFile).toEqual({ found: false, path: join(exampleDir, ".env") });
+  });
+
+  it("resolves vars from a .env beside capability.yaml and reports the file, never its values", async () => {
+    const dir = tempCapability(
+      ["capability: env-test", 'version: "1"', "sources:", "  api:", "    type: http", "    base_url: ${API_URL}"].join(
+        "\n",
+      ),
+    );
+    writeFileSync(join(dir, ".env"), "API_URL=http://from-dotenv.local\n");
+    const h = await studio({ dir, env: {} });
+    const body = (await (await fetch(`${h.url}/api/env-status`)).json()) as {
+      vars: Record<string, boolean>;
+      envFile: { found: boolean; path: string };
+    };
+    expect(body.vars).toEqual({ API_URL: true });
+    expect(body.envFile).toEqual({ found: true, path: join(dir, ".env") });
+    expect(JSON.stringify(body)).not.toContain("from-dotenv");
+  });
 });
 
 describe("POST /api/source-check", () => {

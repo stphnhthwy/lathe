@@ -27,6 +27,9 @@ export function registerStudio(program: Command): void {
       const handle = await startStudio({ dir: fullDir, port });
       console.error(`lathe studio — ${fullDir}`);
       console.error(`  ${handle.url}`);
+      if (handle.envFile.found) {
+        console.error(`  loaded .env (${handle.envFile.names.length} vars)`);
+      }
 
       if (opts.open) openBrowser(handle.url);
     });

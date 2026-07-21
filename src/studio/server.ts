@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envStatus, parseWriteBody, readManifestState, sourceCheck, writeManifest } from "./api.js";
+import { mergeEnv, readEnvFile, type EnvFile } from "../server/env-file.js";
 
 /**
  * The studio server: a tiny `node:http` server (no framework — same litmus as
@@ -18,7 +19,10 @@ export interface StudioOptions {
   port?: number;
   /** Static UI bundle dir; defaults to the packaged `dist/studio/ui`. */
   staticDir?: string;
-  /** Environment for env-status/source-check (defaults to `process.env`). */
+  /**
+   * Environment for env-status/source-check (defaults to `process.env`).
+   * A `.env` in `dir` is merged underneath either way — explicit env wins.
+   */
   env?: NodeJS.ProcessEnv;
   /** Fetch implementation for source-check (defaults to global `fetch`). */
   fetchImpl?: typeof fetch;
@@ -28,6 +32,8 @@ export interface StudioHandle {
   server: Server;
   port: number;
   url: string;
+  /** The `.env` found (or not) in the capability directory. Names/values stay server-side. */
+  envFile: EnvFile;
   close(): Promise<void>;
 }
 
@@ -91,6 +97,7 @@ async function handleApi(
   res: ServerResponse,
   pathname: string,
   options: StudioOptions,
+  envFile: EnvFile,
 ): Promise<void> {
   const manifestPath = join(options.dir, MANIFEST_FILE);
 
@@ -113,7 +120,10 @@ async function handleApi(
   }
 
   if (req.method === "GET" && pathname === "/api/env-status") {
-    sendJson(res, 200, envStatus(manifestPath, options.env));
+    sendJson(res, 200, {
+      ...envStatus(manifestPath, options.env),
+      envFile: { found: envFile.found, path: envFile.path },
+    });
     return;
   }
 
@@ -176,6 +186,11 @@ function serveStatic(res: ServerResponse, staticDir: string, pathname: string): 
 export function startStudio(options: StudioOptions): Promise<StudioHandle> {
   const staticDir = options.staticDir ?? defaultStaticDir();
 
+  // A `.env` beside capability.yaml is merged under the caller's env (or
+  // process.env), so `${VAR}` checks resolve the same way `lathe serve` does.
+  const envFile = readEnvFile(options.dir);
+  const resolved: StudioOptions = { ...options, env: mergeEnv(envFile, options.env) };
+
   const server = createServer((req, res) => {
     const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://localhost").pathname);
     const fail = (err: unknown): void => {
@@ -185,7 +200,7 @@ export function startStudio(options: StudioOptions): Promise<StudioHandle> {
     };
     try {
       if (pathname === "/api" || pathname.startsWith("/api/")) {
-        handleApi(req, res, pathname, options).catch(fail);
+        handleApi(req, res, pathname, resolved, envFile).catch(fail);
       } else {
         serveStatic(res, staticDir, pathname);
       }
@@ -203,6 +218,7 @@ export function startStudio(options: StudioOptions): Promise<StudioHandle> {
         server,
         port,
         url: `http://127.0.0.1:${port}`,
+        envFile,
         close: () =>
           new Promise<void>((done, fail) =>
             server.close((err) => (err ? fail(err) : done())),
