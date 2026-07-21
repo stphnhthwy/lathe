@@ -282,7 +282,7 @@ export default function App() {
         />
       )}
       {panel === "behavior" && <BehaviorPanel manifest={draft} onSet={onSet} onRemove={onRemove} />}
-      {panel === "tools" && <ToolsPanel manifest={draft} />}
+      {panel === "tools" && <ToolsPanel manifest={draft} onSet={onSet} onRemove={onRemove} />}
     </Shell>
   )
 }
