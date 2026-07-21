@@ -309,6 +309,103 @@ describe("POST /api/validate-formula", () => {
   });
 });
 
+describe("POST /api/source-introspect", () => {
+  const env = {
+    STRAVA_TOKEN: "tok-123",
+    SUPABASE_URL: "http://db.local",
+    SUPABASE_KEY: "key-456",
+  };
+
+  const swagger = {
+    swagger: "2.0",
+    definitions: { session: { properties: { load: { type: "number" } } } },
+  };
+
+  function introspect(h: StudioHandle, body: unknown): Promise<Response> {
+    return fetch(`${h.url}/api/source-introspect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function countingFetch(): { impl: typeof fetch; calls: () => number } {
+    let n = 0;
+    const impl = (async () => {
+      n += 1;
+      return new Response(JSON.stringify(swagger), { status: 200 });
+    }) as typeof fetch;
+    return { impl, calls: () => n };
+  }
+
+  it("returns tables and serves repeat requests from the session cache", async () => {
+    const counter = countingFetch();
+    const h = await studio({ dir: exampleDir, env, fetchImpl: counter.impl });
+
+    const first = (await (await introspect(h, { source: "store" })).json()) as {
+      ok: boolean;
+      kind: string;
+      tables: Array<{ name: string }>;
+    };
+    expect(first.ok).toBe(true);
+    expect(first.kind).toBe("openapi");
+    expect(first.tables.map((t) => t.name)).toEqual(["session"]);
+
+    await introspect(h, { source: "store" });
+    expect(counter.calls()).toBe(1);
+
+    await introspect(h, { source: "store", refresh: true });
+    expect(counter.calls()).toBe(2);
+  });
+
+  it("clears the cache after a successful manifest write", async () => {
+    const dir = tempCapability(
+      ["capability: cache-test", 'version: "1"', "sources:", "  api:", "    type: http", "    base_url: http://x.local"].join(
+        "\n",
+      ),
+    );
+    const counter = countingFetch();
+    const h = await studio({ dir, env: {}, fetchImpl: counter.impl });
+
+    await introspect(h, { source: "api" });
+    const { mtimeMs } = (await (await fetch(`${h.url}/api/manifest`)).json()) as { mtimeMs: number };
+    const put = await fetch(`${h.url}/api/manifest`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        edits: [{ op: "set", path: ["summary"], value: "changed" }],
+        baseMtimeMs: mtimeMs,
+      }),
+    });
+    expect(put.status).toBe(200);
+
+    await introspect(h, { source: "api" });
+    expect(counter.calls()).toBe(2);
+  });
+
+  it("does not cache failures", async () => {
+    let n = 0;
+    const flaky = (async () => {
+      n += 1;
+      return n === 1
+        ? new Response("down", { status: 503 })
+        : new Response(JSON.stringify(swagger), { status: 200 });
+    }) as typeof fetch;
+    const h = await studio({ dir: exampleDir, env, fetchImpl: flaky });
+
+    const first = (await (await introspect(h, { source: "store" })).json()) as { ok: boolean };
+    expect(first.ok).toBe(false);
+    const second = (await (await introspect(h, { source: "store" })).json()) as { ok: boolean };
+    expect(second.ok).toBe(true);
+  });
+
+  it("rejects a malformed body with 400", async () => {
+    const h = await studio({ dir: exampleDir, env });
+    const res = await introspect(h, { path: "/x" });
+    expect(res.status).toBe(400);
+  });
+});
+
 describe("POST /api/source-check", () => {
   const env = {
     STRAVA_TOKEN: "tok-123",
