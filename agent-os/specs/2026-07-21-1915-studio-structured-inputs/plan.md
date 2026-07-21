@@ -145,3 +145,24 @@ read preview" scope decision above — a conscious, user-owned choice.
   `/athlete` as the path (the `/api/v3` root returns 404 even when authed).
 - Verified live against the local Supabase: `store` + `/session` → reachable · 200 with real
   session rows in the table.
+
+---
+
+## Slice 8 (follow-up) — create entity from a source table
+
+Follow-up to a design conversation: the user noted that after connecting they still had to
+know a path (`/session`) and hold the response shape in their head to map it. This closes that
+loop for the schema step.
+
+- Behavior panel gains a "Create entity from a source" control (`CreateEntityFromSource` in
+  `studio/src/panels/behavior.tsx`): pick a source, pick an introspected table, and every
+  column becomes a schema field with its suggested type in one click — nothing to retype or
+  remember. Columns already declared are shown disabled/"declared"; if the entity already
+  exists the button becomes "Add N fields to `<name>`" and never clobbers existing fields.
+- Pure composition of existing primitives (`useIntrospection` + `onSet`) — no new plumbing.
+  Each field added is still an explicit edit (spec-not-code).
+- Verified live against the local Supabase: source `store` → table `pantry` (a table not in
+  the manifest) → 6 columns with types + PK/nullable notes → "Create entity pantry (6 fields)"
+  created the entity with correct types and 6 unsaved edits. Discarded (example untouched).
+- Bigger "Source Explorer" (browse tables + sample rows + map in one screen) was scoped and
+  deferred; this is the highest-leverage slice of it.

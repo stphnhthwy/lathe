@@ -27,7 +27,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { tableColumns, useIntrospection, type ColumnInfo } from "@/lib/introspect"
+import { tableColumns, useIntrospection, type ColumnInfo, type TableInfo } from "@/lib/introspect"
 import {
   asArray,
   asDict,
@@ -85,6 +85,7 @@ export function BehaviorPanel({
   const schemaFields: Record<string, string[]> = Object.fromEntries(
     Object.entries(schema).map(([entity, fields]) => [entity, Object.keys(asDict(fields))]),
   )
+  const sourceNames = Object.keys(asDict(manifest.sources))
   // Where each entity's rows are read from (draft-derived, same as the engine).
   const bindings = entityBindings(manifest)
   // Insertable tokens for formula pickers: entity.field + metric names.
@@ -149,6 +150,12 @@ export function BehaviorPanel({
       <AddEntityRow
         existing={Object.keys(schema)}
         onAdd={(name) => onSet(["schema", name, "id"], "string")}
+      />
+
+      <CreateEntityFromSource
+        sourceNames={sourceNames}
+        schemaFields={schemaFields}
+        onSet={onSet}
       />
 
       <MetricsCard
@@ -660,6 +667,161 @@ function AddEntityRow({
         Add entity
       </Button>
     </div>
+  )
+}
+
+// ── create entity from a source table ────────────────────────────────────────
+
+/**
+ * Turn an introspected table into a schema entity in one step — its columns
+ * become fields with types suggested from the source, so nothing has to be
+ * retyped or held in memory. If an entity of that name already exists, this
+ * fills in the columns it doesn't declare yet (existing fields are never
+ * clobbered). Every field added is still an explicit edit (spec-not-code).
+ */
+function CreateEntityFromSource({
+  sourceNames,
+  schemaFields,
+  onSet,
+}: {
+  sourceNames: string[]
+  schemaFields: Record<string, string[]>
+  onSet: EditProps["onSet"]
+}) {
+  const [source, setSource] = React.useState<string | null>(null)
+  const [tablePath, setTablePath] = React.useState<string | null>(null)
+  const [excluded, setExcluded] = React.useState<Set<string>>(new Set())
+  const { result, loading } = useIntrospection(source)
+
+  const tables: TableInfo[] = result && result.ok && result.kind === "openapi" ? result.tables : []
+  const table = tables.find((t) => t.path === tablePath) ?? null
+  const declared = table ? (schemaFields[table.name] ?? []) : []
+  const isNew = table !== null && declared.length === 0
+
+  const selectSource = (name: string) => {
+    setSource(name)
+    setTablePath(null)
+    setExcluded(new Set())
+  }
+  const selectTable = (path: string) => {
+    setTablePath(path)
+    setExcluded(new Set())
+  }
+  const toggle = (col: string, on: boolean) =>
+    setExcluded((prev) => {
+      const next = new Set(prev)
+      if (on) next.delete(col)
+      else next.add(col)
+      return next
+    })
+
+  const toAdd: ColumnInfo[] = table
+    ? table.columns.filter((c) => !declared.includes(c.name) && !excluded.has(c.name))
+    : []
+
+  const create = () => {
+    if (!table) return
+    for (const col of toAdd) onSet(["schema", table.name, col.name], col.type)
+    setSource(null)
+    setTablePath(null)
+    setExcluded(new Set())
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Create entity from a source</CardTitle>
+        <CardDescription>
+          Pick a table — its columns become a schema entity with types suggested from the source.
+          Needs an OpenAPI source (e.g. PostgREST/Supabase).
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <Select
+            value={source}
+            onValueChange={(v: unknown) => typeof v === "string" && selectSource(v)}
+          >
+            <SelectTrigger className="w-40 font-mono" size="sm" aria-label="source">
+              <SelectValue placeholder="source" />
+            </SelectTrigger>
+            <SelectContent>
+              {sourceNames.map((n) => (
+                <SelectItem key={n} value={n} className="font-mono">
+                  {n}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={tablePath}
+            onValueChange={(v: unknown) => typeof v === "string" && selectTable(v)}
+            disabled={source === null || tables.length === 0}
+          >
+            <SelectTrigger className="w-56 font-mono" size="sm" aria-label="table">
+              <SelectValue
+                placeholder={loading ? "loading…" : source && tables.length === 0 ? "no tables" : "table"}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {tables.map((t) => (
+                <SelectItem key={t.path} value={t.path} className="font-mono">
+                  {t.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {source !== null && !loading && tables.length === 0 && (
+          <p className="text-muted-foreground text-xs">
+            No tables — <code>{source}</code> has no OpenAPI document. Add fields manually above, or
+            sample a path with Check connection on the Sources tab.
+          </p>
+        )}
+
+        {table && (
+          <div className="flex flex-col gap-2 rounded-md border p-2">
+            <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+              {table.columns.map((col) => {
+                const already = declared.includes(col.name)
+                return (
+                  <Label key={col.name} className="flex items-center gap-2 font-mono text-sm">
+                    <Checkbox
+                      checked={already || !excluded.has(col.name)}
+                      disabled={already}
+                      onCheckedChange={(c: unknown) => toggle(col.name, c === true)}
+                    />
+                    <span className="w-36 shrink-0 truncate">{col.name}</span>
+                    <Badge variant="secondary" className="font-mono">
+                      {col.type}
+                    </Badge>
+                    {already ? (
+                      <span className="text-muted-foreground text-xs">declared</span>
+                    ) : (
+                      col.description && (
+                        <span
+                          className="text-muted-foreground min-w-0 truncate text-xs"
+                          title={col.description}
+                        >
+                          {col.description}
+                        </span>
+                      )
+                    )}
+                  </Label>
+                )
+              })}
+            </div>
+            <Button size="sm" className="self-start" disabled={toAdd.length === 0} onClick={create}>
+              <Plus />
+              {isNew
+                ? `Create entity ${table.name} (${toAdd.length} field${toAdd.length === 1 ? "" : "s"})`
+                : `Add ${toAdd.length} field${toAdd.length === 1 ? "" : "s"} to ${table.name}`}
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
