@@ -23,10 +23,18 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { tableColumns, useIntrospection, type ColumnInfo } from "@/lib/introspect"
+import {
   asArray,
   asDict,
   asString,
+  entityBindings,
   fieldType,
+  insertAtCursor,
   type Dict,
   type EditPath,
   type ScalarValue,
@@ -76,6 +84,12 @@ export function BehaviorPanel({
   // and metrics are already known names.
   const schemaFields: Record<string, string[]> = Object.fromEntries(
     Object.entries(schema).map(([entity, fields]) => [entity, Object.keys(asDict(fields))]),
+  )
+  // Where each entity's rows are read from (draft-derived, same as the engine).
+  const bindings = entityBindings(manifest)
+  // Insertable tokens for formula pickers: entity.field + metric names.
+  const fieldTokens = Object.entries(schemaFields).flatMap(([entity, fields]) =>
+    fields.map((f) => `${entity}.${f}`),
   )
 
   const toggleLocked = (name: string, checked: boolean) => {
@@ -127,6 +141,7 @@ export function BehaviorPanel({
           entity={entity}
           fields={asDict(fields)}
           locked={locked}
+          binding={bindings[entity]}
           onSet={onSet}
           onRemove={onRemove}
         />
@@ -140,6 +155,7 @@ export function BehaviorPanel({
         metrics={metrics}
         locked={locked}
         schemaFields={schemaFields}
+        fieldTokens={fieldTokens}
         onSet={onSet}
         onRemove={onRemove}
       />
@@ -153,9 +169,15 @@ function EntityCard({
   entity,
   fields,
   locked,
+  binding,
   onSet,
   onRemove,
-}: { entity: string; fields: Dict; locked: string[] } & EditProps) {
+}: {
+  entity: string
+  fields: Dict
+  locked: string[]
+  binding?: { source: string; path: string }
+} & EditProps) {
   const names = Object.keys(fields)
   const base: EditPath = ["schema", entity]
 
@@ -164,6 +186,11 @@ function EntityCard({
       <CardHeader>
         <CardTitle className="flex items-center gap-2 font-mono">
           {entity}
+          {binding && (
+            <Badge variant="outline" className="font-mono font-normal">
+              reads from {binding.source} · {binding.path.split("?")[0]}
+            </Badge>
+          )}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -200,8 +227,80 @@ function EntityCard({
           existing={names}
           onAdd={(field, type) => onSet([...base, field], type)}
         />
+        {binding && (
+          <AddFromSource
+            entity={entity}
+            binding={binding}
+            declared={names}
+            onAdd={(col) => onSet([...base, col.name], col.type)}
+          />
+        )}
       </CardContent>
     </Card>
+  )
+}
+
+/**
+ * Columns the bound source offers that the entity does not declare yet — one
+ * click maps a column in as an EXPLICIT edit with the introspected type as
+ * the suggestion. The manifest never gains introspected data automatically.
+ */
+function AddFromSource({
+  entity,
+  binding,
+  declared,
+  onAdd,
+}: {
+  entity: string
+  binding: { source: string; path: string }
+  declared: string[]
+  onAdd: (col: ColumnInfo) => void
+}) {
+  const { result, loading } = useIntrospection(binding.source)
+  const columns = tableColumns(result, `/${entity}`).filter((c) => !declared.includes(c.name))
+
+  if (result === null && !loading) return null
+  if (result !== null && !result.ok) return null // no OpenAPI — nothing to offer, free entry stays
+  if (!loading && columns.length === 0) return null
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button variant="outline" size="sm" className="self-start">
+            <Plus />
+            Add from {binding.source}
+            {loading ? "…" : ` (${columns.length})`}
+          </Button>
+        }
+      />
+      <PopoverContent align="start" className="w-96 p-2">
+        <p className="text-muted-foreground px-1 pb-2 text-xs">
+          Columns <code>{binding.source}</code> serves for <code>{entity}</code> that are not
+          declared yet — click to map one in.
+        </p>
+        <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+          {columns.map((col) => (
+            <button
+              key={col.name}
+              type="button"
+              className="hover:bg-accent flex items-start gap-2 rounded-md px-1.5 py-1 text-left"
+              onClick={() => onAdd(col)}
+            >
+              <span className="w-36 shrink-0 truncate font-mono text-sm">{col.name}</span>
+              <Badge variant="secondary" className="font-mono">
+                {col.type}
+              </Badge>
+              {col.description && (
+                <span className="text-muted-foreground min-w-0 truncate text-xs" title={col.description}>
+                  {col.description}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -344,18 +443,76 @@ function DerivedExpressionInput({
   onChange: (expr: string) => void
 }) {
   const check = useFormulaValidation({ kind: "derived", formula: value, fields })
+  const inputRef = React.useRef<HTMLInputElement>(null)
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
       <DerivedBadge />
       <Input
+        ref={inputRef}
         className="flex-1 font-mono"
         value={value}
         placeholder="duration_min * rpe"
         aria-invalid={check.status === "invalid" || undefined}
         onChange={(e) => onChange(e.target.value)}
       />
+      <TokenPicker
+        label="insert field"
+        groups={[{ label: "fields", tokens: fields }]}
+        onInsert={(token) =>
+          onChange(insertAtCursor(value, token, inputRef.current?.selectionStart ?? null).text)
+        }
+      />
       <ValidationBadge state={check} />
     </div>
+  )
+}
+
+/**
+ * Insert-only picker beside a formula input: known names go in at the cursor,
+ * the text stays the source of truth.
+ */
+function TokenPicker({
+  label,
+  groups,
+  onInsert,
+}: {
+  label: string
+  groups: { label: string; tokens: string[] }[]
+  onInsert: (token: string) => void
+}) {
+  const nonEmpty = groups.filter((g) => g.tokens.length > 0)
+  if (nonEmpty.length === 0) return null
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button variant="ghost" size="icon-sm" aria-label={label} title={label}>
+            <Plus />
+          </Button>
+        }
+      />
+      <PopoverContent align="end" className="w-64 p-2">
+        <div className="flex max-h-64 flex-col gap-2 overflow-y-auto">
+          {nonEmpty.map((group) => (
+            <div key={group.label} className="flex flex-col gap-1">
+              <p className="text-muted-foreground px-1 text-xs">{group.label}</p>
+              <div className="flex flex-wrap gap-1">
+                {group.tokens.map((token) => (
+                  <button
+                    key={token}
+                    type="button"
+                    className="hover:bg-accent rounded-md border px-1.5 py-0.5 font-mono text-xs"
+                    onClick={() => onInsert(token)}
+                  >
+                    {token}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -512,9 +669,15 @@ function MetricsCard({
   metrics,
   locked,
   schemaFields,
+  fieldTokens,
   onSet,
   onRemove,
-}: { metrics: Dict; locked: string[]; schemaFields: Record<string, string[]> } & EditProps) {
+}: {
+  metrics: Dict
+  locked: string[]
+  schemaFields: Record<string, string[]>
+  fieldTokens: string[]
+} & EditProps) {
   const names = Object.keys(metrics)
 
   return (
@@ -535,6 +698,7 @@ function MetricsCard({
             isLocked={locked.includes(name)}
             metricNames={names}
             schemaFields={schemaFields}
+            fieldTokens={fieldTokens}
             onSet={onSet}
             onRemove={onRemove}
             onRemoveMetric={() =>
@@ -557,6 +721,7 @@ function MetricRow({
   isLocked,
   metricNames,
   schemaFields,
+  fieldTokens,
   onSet,
   onRemove,
   onRemoveMetric,
@@ -566,6 +731,7 @@ function MetricRow({
   isLocked: boolean
   metricNames: string[]
   schemaFields: Record<string, string[]>
+  fieldTokens: string[]
   onRemoveMetric: () => void
 } & EditProps) {
   const window = asString(def.window)
@@ -578,6 +744,8 @@ function MetricRow({
     schema: schemaFields,
   })
   const windowDays = parseWindow(window)
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  const otherMetrics = metricNames.filter((m) => m !== name)
 
   return (
     <div className="flex flex-col gap-1">
@@ -603,11 +771,26 @@ function MetricRow({
           <span className="text-muted-foreground font-mono text-sm">d</span>
         </div>
         <Input
+          ref={inputRef}
           className="flex-1 font-mono"
           value={formula}
           placeholder="sum(session.load)"
           aria-invalid={check.status === "invalid" || undefined}
           onChange={(e) => onSet(["metrics", name, "formula"], e.target.value)}
+        />
+        <TokenPicker
+          label={`insert into ${name}`}
+          groups={[
+            { label: "aggregates", tokens: ["sum()", "avg()", "min()", "max()", "last()"] },
+            { label: "fields", tokens: fieldTokens },
+            { label: "metrics", tokens: otherMetrics },
+          ]}
+          onInsert={(token) =>
+            onSet(
+              ["metrics", name, "formula"],
+              insertAtCursor(formula, token, inputRef.current?.selectionStart ?? null).text,
+            )
+          }
         />
         <ValidationBadge state={check} />
         <Button variant="ghost" size="icon-sm" aria-label={`remove metric ${name}`} onClick={onRemoveMetric}>

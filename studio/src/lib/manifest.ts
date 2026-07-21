@@ -110,6 +110,46 @@ export function envRefs(value: unknown): string[] {
   return [...out]
 }
 
+/** Entity name a path targets (`/plan_week` → `plan_week`) — mirrors src/server/pipeline.ts. */
+export function entityFromPath(path: string): string {
+  return path.replace(/^\//, "").split("?")[0]
+}
+
+/**
+ * Bind each schema entity to where its rows are read — the same derivation
+ * `buildServer` uses (atomic-read tools only, first binding wins), computed
+ * over the DRAFT so unsaved tool edits count. Mirrors src/server/build.ts.
+ */
+export function entityBindings(manifest: Dict): Record<string, { source: string; path: string }> {
+  const bindings: Record<string, { source: string; path: string }> = {}
+  for (const tool of asArray(manifest.tools).map(asDict)) {
+    if (Array.isArray(tool.steps) || Array.isArray(tool.reads)) continue
+    const reads = tool.reads
+    if (
+      reads === null ||
+      typeof reads !== "object" ||
+      typeof (reads as Dict).source !== "string" ||
+      typeof (reads as Dict).path !== "string"
+    ) {
+      continue
+    }
+    const spec = reads as { source: string; path: string }
+    const entity = entityFromPath(spec.path)
+    if (!bindings[entity]) bindings[entity] = { source: spec.source, path: spec.path }
+  }
+  return bindings
+}
+
+/** Token insertion for the formula pickers; the text input stays the source of truth. */
+export function insertAtCursor(
+  text: string,
+  token: string,
+  cursor: number | null,
+): { text: string; cursor: number } {
+  const at = cursor ?? text.length
+  return { text: text.slice(0, at) + token + text.slice(at), cursor: at + token.length }
+}
+
 /** A schema field's display type: plain string, or an object with `derived`. */
 export function fieldType(value: unknown): { type: string; derived?: string } {
   if (typeof value === "string") return { type: value }
