@@ -52,6 +52,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      # The eject tests read the compiled files in dist/server, so build first.
+      - name: Build
+        run: npm run build
       - name: Tests
         run: npm test
 
