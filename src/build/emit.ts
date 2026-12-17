@@ -72,8 +72,10 @@ export function packageJson(manifest: Manifest): string {
       start: "node ./dist/main.js",
     },
     dependencies: {
-      "@modelcontextprotocol/sdk": "^1.0.0",
-      zod: "^3.23.0",
+      // Keep in step with this package's own ranges: the vendored server
+      // modules are compiled against them, and older versions have advisories.
+      "@modelcontextprotocol/sdk": "^1.32.0",
+      zod: "^4.6.6",
     },
   };
   return JSON.stringify(pkg, null, 2) + "\n";
