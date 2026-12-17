@@ -1,0 +1,79 @@
+# Checks for every pull request, and again for every commit on main.
+#
+# lathe is a package, not a service: nothing is deployed from here, and a
+# release to npm is made by hand (`npm publish` runs the tests and the build
+# first). So this workflow only checks.
+#
+# `build` and `test` are the gate: the ruleset on main requires them.
+# `audit` runs too, but is not required yet: the dependencies have known
+# advisories, tracked as SH-39. It becomes required when that closes.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request replaces the run in progress.
+# Runs on main are never cancelled.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Typecheck and build
+        run: npm run build
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # The eject tests read the compiled files in dist/server, so build first.
+      - name: Build
+        run: npm run build
+      - name: Tests
+        run: npm test
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Reads package-lock.json only; nothing is installed. People who install
+      # the package resolve its dependencies themselves, so a clean lockfile here
+      # is necessary but not enough: the ranges in package.json must also exclude
+      # the vulnerable versions (SH-39).
+      - name: Shipped dependencies have no high or critical advisory
+        run: npm audit --omit=dev --audit-level=high
+      # Build and test tools do not ship, but they run here.
+      - name: Build and test tools have no high or critical advisory
+        if: always()
+        run: npm audit --audit-level=high
