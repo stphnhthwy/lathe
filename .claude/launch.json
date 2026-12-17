@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "studio-training-coach",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["tsx", "src/cli.ts", "studio", "examples/training-coach", "--port", "4991", "--no-open"],
+      "port": 4991
+    }
+  ]
+}

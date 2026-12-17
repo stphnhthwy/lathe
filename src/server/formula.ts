@@ -101,6 +101,70 @@ function evaluate(expr: string, hooks: EvalHooks): number {
   return result;
 }
 
+// ── validation (grammar + name resolution, no data) ──────────────────────────
+// There is no separable parse step — `evaluate` IS the parser — so validation
+// runs it with stub hooks that resolve every known name to 1 and throw on
+// unknown ones. Grammar errors surface from the same code paths real
+// evaluation uses, so "valid here" means "evaluable there".
+
+export type FormulaCheck = { ok: true } | { ok: false; error: string };
+
+function checked(run: () => void): FormulaCheck {
+  try {
+    run();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Validate a derived-field formula against an entity's field names. */
+export function validateDerivedFormula(formula: string, fields: string[]): FormulaCheck {
+  return checked(() =>
+    evaluate(formula, {
+      ident: (name) => {
+        if (!fields.includes(name)) throw new Error(`unknown field "${name}" in "${formula}"`);
+        return 1;
+      },
+      call: () => {
+        throw new Error(`function calls are not allowed in a derived field ("${formula}")`);
+      },
+    }),
+  );
+}
+
+/** Validate a metric formula against declared metric names and schema fields. */
+export function validateMetricFormula(
+  formula: string,
+  ctx: { metrics: string[]; schema: Record<string, string[]> },
+): FormulaCheck {
+  return checked(() =>
+    evaluate(formula, {
+      ident: (name) => {
+        if (!ctx.metrics.includes(name)) {
+          throw new Error(`unknown identifier "${name}" in metric formula "${formula}"`);
+        }
+        return 1;
+      },
+      call: (name, arg) => {
+        if (AGGREGATES.has(name)) {
+          const [entity, field] = arg.split(".");
+          if (!entity || !field) throw new Error(`aggregate "${name}" expects entity.field, got "${arg}"`);
+          if (!ctx.schema[entity]?.includes(field)) {
+            throw new Error(`unknown field "${entity}.${field}" in "${formula}"`);
+          }
+          return 1;
+        }
+        if (ctx.metrics.includes(name)) {
+          parseWindowDays(arg);
+          return 1;
+        }
+        throw new Error(`unknown function "${name}" in metric formula "${formula}"`);
+      },
+    }),
+  );
+}
+
 // ── derived fields (per row) ─────────────────────────────────────────────────
 
 /** Evaluate a derived-field formula (e.g. `duration_min * rpe`) over one row. */
