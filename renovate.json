@@ -1,0 +1,8 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "lathe is a package: its users resolve its dependency ranges themselves, so an update has to raise the range in package.json, not only the lockfile."
+  ],
+  "extends": ["local>stphnhthwy/stack//renovate/preset"],
+  "rangeStrategy": "bump"
+}

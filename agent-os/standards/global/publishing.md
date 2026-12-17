@@ -25,7 +25,8 @@ npm publish
 ```
 
 What runs:
-1. `prepublishOnly` → `npm run test && npm run build`. A failing suite blocks the publish.
+1. `prepublishOnly` → `npm run build && npm run test`. A failing suite blocks the publish.
+   The build comes first because some tests read the compiled files in `dist/`.
 2. npm packs `dist/` + `LICENSE` + `README.md` + `package.json` (`files: ["dist"]` in
    `package.json` limits the tarball; `LICENSE` and `README.md` are always included).
 3. `publishConfig.access: "public"` makes the scoped package public.
