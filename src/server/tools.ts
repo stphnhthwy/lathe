@@ -103,7 +103,8 @@ function pipelineInputShape(
     }
   }
   const entityShape = entityInputShape(writeEntity);
-  const shape: ZodRawShape = {};
+  // zod 4 makes ZodRawShape read-only, so build a plain record and return it as one.
+  const shape: Record<string, ZodRawShape[string]> = {};
   for (const key of askKeys) shape[key] = entityShape[key] ?? z.any();
   return shape;
 }

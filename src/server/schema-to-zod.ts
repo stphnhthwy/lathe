@@ -46,7 +46,8 @@ function fieldToZod(spec: unknown): ZodTypeAny | null {
 
 /** Build a zod raw shape (`{ field: zodType }`) from a schema entity declaration. */
 export function entityInputShape(entity: Record<string, unknown>): ZodRawShape {
-  const shape: ZodRawShape = {};
+  // zod 4 makes ZodRawShape read-only, so build a plain record and return it as one.
+  const shape: Record<string, ZodTypeAny> = {};
   for (const [name, spec] of Object.entries(entity)) {
     const zod = fieldToZod(spec);
     if (zod !== null) shape[name] = zod;

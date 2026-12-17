@@ -54,8 +54,8 @@ describe("ejectCapability", () => {
       expect(pkg.type).toBe("module");
       expect(pkg.bin["training-coach-mcp"]).toBe("./dist/main.js");
       expect(pkg.dependencies).toEqual({
-        "@modelcontextprotocol/sdk": "^1.0.0",
-        zod: "^3.23.0",
+        "@modelcontextprotocol/sdk": "^1.32.0",
+        zod: "^4.6.6",
       });
       // The whole point of eject — no lathe on the wire, no manifest parsing.
       const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
