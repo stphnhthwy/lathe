@@ -1,0 +1,35 @@
+# Asks the stack to judge every pull request here.
+#
+# This workflow decides nothing. It sends the stack this repo's name and the
+# pull request's number. The stack reads the pull request itself, works out
+# what kind of change it is, posts the `merge-policy` status on the commit,
+# and asks GitHub to merge it when lathe's `repo_auto_merge` line in the
+# stack's `agent-os/services.yml` lists that kind. The ruleset on main
+# requires that status.
+#
+# The rules are in the stack: `agent-os/standards/ops/deploy-pipeline.md`,
+# "How the stack judges a pull request".
+name: ask-stack
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  ask:
+    name: ask-stack
+    # Not for forks (they cannot read the secret) and not for drafts.
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # STACK_DISPATCH_TOKEN can only start workflows in the stack repo.
+      - name: Ask the stack to judge this pull request
+        env:
+          GH_TOKEN: ${{ secrets.STACK_DISPATCH_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api repos/stphnhthwy/stack/dispatches -f event_type=service-pr \
+            -f "client_payload[repo]=$GITHUB_REPOSITORY" -F "client_payload[number]=$PR"
