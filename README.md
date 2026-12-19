@@ -117,6 +117,20 @@ Early. The build order:
 See [`agent-os/product/`](agent-os/product/) for the mission, roadmap, and tech stack, and
 [`agent-os/standards/`](agent-os/standards/) for the conventions this project is built to.
 
+## Pull requests
+
+Every pull request needs four checks on `main`: `build`, `test`, `audit`, and
+`merge-policy`.
+
+`merge-policy` comes from the platform repo, not from here. It reads the files a pull
+request changes and decides whether it may merge itself once the other checks pass. Today
+that is only a pull request that changes nothing but docs: a top-level `.md` file,
+`LICENSE`, or anything under `agent-os/`. Everything else waits for a person. The rules are
+in the stack's `agent-os/standards/ops/deploy-pipeline.md`.
+
+A release to npm is made by hand, so a pull request that merges itself does not publish a
+version.
+
 ## License
 
 [MIT](LICENSE) © 2026 Stephen Hathaway
