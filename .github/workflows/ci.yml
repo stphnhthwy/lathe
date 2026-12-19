@@ -4,9 +4,9 @@
 # release to npm is made by hand (`npm publish` runs the tests and the build
 # first). So this workflow only checks.
 #
-# `build` and `test` are the gate: the ruleset on main requires them.
-# `audit` runs too, but is not required yet: the dependencies have known
-# advisories, tracked as SH-39. It becomes required when that closes.
+# `build`, `test` and `audit` are the gate: the ruleset on main requires all
+# three. It also requires `merge-policy`, a status the stack posts; see
+# `ask-stack.yml`.
 name: ci
 
 on:
