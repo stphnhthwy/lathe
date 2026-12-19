@@ -3,6 +3,21 @@
 A chronological log of significant decisions, newest first. Each entry: the decision, why,
 and any trade-offs accepted.
 
+## 2026-12-19 — The platform repo decides which pull requests merge themselves
+
+**Decision.** `main` requires a fourth status, `merge-policy`, next to `build`, `test` and
+`audit`. It is posted by the platform repo (`stack`), which reads the files a pull request
+changes, names the kind of change, and asks GitHub to merge it when lathe's
+`repo_auto_merge` line in the stack's `agent-os/services.yml` lists that kind. This repo
+only reports that a pull request exists (`.github/workflows/ask-stack.yml`); it sends no
+kind and no file list.
+
+**Why.** One place holds the rule for every repo, so a repo cannot loosen its own. lathe
+went first because nothing is deployed from it.
+
+**Trade-off.** Every merge here now needs a status from another repo. The repository admin
+role has a bypass on the ruleset for the day the stack's workflow is down.
+
 ## 2026-07-18 — Import semantics from real data: coerce mechanically, skip-and-report, pass through source vocabularies
 
 **Decision.** Three related contract decisions, all forced by running `import_recent`
