@@ -1,8 +1,9 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Command } from "commander";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadManifest } from "../manifest/load.js";
 import { buildServer } from "../server/build.js";
+import { mergeEnv, readEnvFile } from "../server/env-file.js";
 
 const DEFAULT_MANIFEST = "capability.yaml";
 
@@ -36,7 +37,11 @@ export function registerServe(program: Command): void {
       const { capability, version } = result.manifest;
       console.error(`lathe serve — ${capability} v${version}`);
 
-      const { server, registered } = buildServer(result.manifest); // deferred notices → stderr
+      // A `.env` beside the manifest is merged under the shell env (shell wins).
+      const envFile = readEnvFile(dirname(fullPath));
+      if (envFile.found) console.error(`  loaded .env (${envFile.names.length} vars)`);
+
+      const { server, registered } = buildServer(result.manifest, { env: mergeEnv(envFile) }); // deferred notices → stderr
       console.error(`  serving ${registered.length} tool(s): ${registered.join(", ") || "(none)"}`);
 
       await server.connect(new StdioServerTransport());

@@ -20,6 +20,7 @@ export {
   type BuildResult,
   type DeferredTool,
 } from "./server/build.js";
+export { readEnvFile, mergeEnv, type EnvFile } from "./server/env-file.js";
 export {
   request,
   resolveEnv,
