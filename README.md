@@ -125,7 +125,9 @@ Every pull request needs four checks on `main`: `build`, `test`, `audit`, and
 `merge-policy` comes from the platform repo, not from here. It reads the files a pull
 request changes and decides whether it may merge itself once the other checks pass. Today
 that is only a pull request that changes nothing but docs: a top-level `.md` file,
-`LICENSE`, or anything under `agent-os/`. Everything else waits for a person. The rules are
+`LICENSE`, or anything under `agent-os/`. Everything else waits for a person. So does any
+file that steers a coding agent, in every case: `AGENTS.md`, `CLAUDE.md`, `.claude/` and
+their like never merge themselves, even though two of them are `.md` files. The rules are
 in the stack's `agent-os/standards/ops/deploy-pipeline.md`.
 
 A release to npm is made by hand, so a pull request that merges itself does not publish a
