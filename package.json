@@ -28,7 +28,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=18.20.8"
   },
   "scripts": {
     "build": "tsc",
@@ -49,15 +49,15 @@
     "access": "public"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.0",
-    "commander": "^12.0.0",
-    "yaml": "^2.4.0",
-    "zod": "^4.6.6"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "commander": "^12.1.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "tsx": "^4.0.0",
-    "typescript": "^5.4.0",
-    "vitest": "^4.1.9"
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }
